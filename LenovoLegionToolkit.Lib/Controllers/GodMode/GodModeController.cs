@@ -426,9 +426,15 @@ public class GodModeController(
             }
         }
 
-        if (preset.FanTable != null && config.Platform != GodModePlatform.NonGaming)
+        if (config.Platform != GodModePlatform.NonGaming)
         {
-            await ApplyFanSettingsAsync(config, fanTable, fanFullSpeed).ConfigureAwait(false);
+            var hasFanTable = preset.FanTable != null
+                || await TryGetFanTableDataAsync(config).ConfigureAwait(false) != null;
+
+            if (hasFanTable)
+            {
+                await ApplyFanSettingsAsync(config, fanTable, fanFullSpeed).ConfigureAwait(false);
+            }
         }
 
         if (config.Platform == GodModePlatform.Legion)
@@ -1107,7 +1113,7 @@ public class GodModeController(
         var data = await WMI.LenovoFanTableData.ReadAsync().ConfigureAwait(false);
         var mi = await Compatibility.GetMachineInformationAsync().ConfigureAwait(false);
 
-        var fanTableData = data
+        var allEntries = data
             .Where(d => d.mode == (int)powerModeState + 1)
             .Select(d =>
             {
@@ -1116,22 +1122,37 @@ public class GodModeController(
             })
             .ToArray();
 
-        if (!IsValidFanTableData(fanTableData))
+        var fanTableData = FilterValidFanTableData(allEntries);
+        if (fanTableData == null)
         {
-            Log.Instance.Trace($"Bad fan table: {string.Join(", ", fanTableData)}");
+            Log.Instance.Trace($"Bad fan table: {string.Join(", ", allEntries)}");
             return null;
+        }
+
+        if (fanTableData.Length < allEntries.Length)
+        {
+            var ignored = allEntries.Where(ftd => !IsValidFanTableEntry(ftd));
+            Log.Instance.Trace($"Ignoring unsupported or malformed fan table entries: {string.Join(", ", ignored)}");
         }
 
         Log.Instance.Trace($"Fan table data retrieved.");
         return fanTableData;
     }
 
-    private static bool IsValidFanTableData(FanTableData[]? fanTableData)
+    internal static FanTableData[]? FilterValidFanTableData(IEnumerable<FanTableData> fanTableData)
     {
-        return fanTableData?.All(ftd =>
-            ftd.Type != FanTableType.Unknown &&
-            ftd.FanSpeeds?.Length == 10 &&
-            ftd.Temps?.Length == 10) ?? false;
+        var valid = fanTableData
+            .Where(IsValidFanTableEntry)
+            .ToArray();
+
+        return valid.Length > 0 ? valid : null;
+    }
+
+    private static bool IsValidFanTableEntry(FanTableData ftd)
+    {
+        return ftd.Type != FanTableType.Unknown &&
+               ftd.FanSpeeds?.Length == 10 &&
+               ftd.Temps?.Length == 10;
     }
 
     #endregion
@@ -1388,7 +1409,7 @@ public class GodModeController(
                 GPUTotalProcessingPowerTargetOnAcOffsetFromBaselineNVAPI = CreateStepperValue(defaultState.GPUTotalProcessingPowerTargetOnAcOffsetFromBaselineNVAPI, preset.GPUTotalProcessingPowerTargetOnAcOffsetFromBaselineNVAPI, preset.MinValueOffset, preset.MaxValueOffset),
                 GPUToCPUDynamicBoost = CreateStepperValue(defaultState.GPUToCPUDynamicBoost, preset.GPUToCPUDynamicBoost),
                 FanTableInfo = await GetFanTableInfoAsync(preset, defaultState.FanTableInfo?.Data).ConfigureAwait(false),
-                FanFullSpeed = preset.FanFullSpeed,
+                FanFullSpeed = defaultState.FanFullSpeed.HasValue ? (preset.FanFullSpeed ?? defaultState.FanFullSpeed) : null,
                 MinValueOffset = preset.MinValueOffset ?? defaultState.MinValueOffset,
                 MaxValueOffset = preset.MaxValueOffset ?? defaultState.MaxValueOffset,
                 PrecisionBoostOverdriveScaler = isAmdDevice

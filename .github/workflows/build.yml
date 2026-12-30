@@ -6,7 +6,7 @@ env:
 on:
   workflow_dispatch:
   push:
-    branches: [ master ]
+    branches: [ master, 'fix/**' ]
     paths-ignore:
       - '**.md'
       - 'crowdin.yml'
@@ -45,16 +45,25 @@ jobs:
         LLT_CERT_PFX: ${{ secrets.LLT_CERT_PFX }}
       run: |
         if (-not $env:LLT_CERT_PFX) {
-          Write-Error "Missing LLT_CERT_PFX secret. The identity MSIX package cannot be signed."
-          exit 1
+          Write-Warning "LLT_CERT_PFX secret not found. Generating a temporary self-signed certificate for fork CI build."
+          Remove-Item -Path "LenovoLegionToolkit.cer", "LenovoLegionToolkit.pfx" -Force -ErrorAction SilentlyContinue
+          $tempPassword = [Guid]::NewGuid().ToString("N")
+          .\generate_certificate.ps1 -Password $tempPassword
+          "LLT_CERT_PASSWORD=$tempPassword" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         }
-
-        [IO.File]::WriteAllBytes("LenovoLegionToolkit.pfx", [Convert]::FromBase64String($env:LLT_CERT_PFX))
+        else {
+          [IO.File]::WriteAllBytes("LenovoLegionToolkit.pfx", [Convert]::FromBase64String($env:LLT_CERT_PFX))
+        }
       shell: powershell
     - name: Build
       env:
-        LLT_CERT_PASSWORD: ${{ secrets.LLT_CERT_PASSWORD }}
-      run: .\make_action.bat
+        SECRET_LLT_CERT_PASSWORD: ${{ secrets.LLT_CERT_PASSWORD }}
+      run: |
+        if ($env:SECRET_LLT_CERT_PASSWORD) {
+          $env:LLT_CERT_PASSWORD = $env:SECRET_LLT_CERT_PASSWORD
+        }
+        .\make_action.bat
+      shell: powershell
     - name: Verify installer
       run: |
         $installerPath = "build_installer\LenovoLegionToolkitSetup.exe"
