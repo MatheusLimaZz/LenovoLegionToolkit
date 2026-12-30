@@ -63,6 +63,7 @@ jobs:
           $env:LLT_CERT_PASSWORD = $env:SECRET_LLT_CERT_PASSWORD
         }
         .\make_action.bat
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       shell: powershell
     - name: Verify installer
       run: |
